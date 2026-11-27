@@ -7,15 +7,7 @@ import { fetchQuote, fetchUpcomingSplits } from '../services/prices.js'
 import { settleTrade } from '../lib/fees.js'
 import { applySplits, snapshot, LEDGER_FIX_FROM } from '../lib/portfolio.js'
 import { orderRejection, newYorkToday } from '../lib/market.js'
-import { money, pct, price as fmtPrice, signedMoney, tone, lots, shortDate } from '../lib/format.js'
-
-/** 「每 50 股合併成 1 股」這類白話說明 */
-function splitWording(s) {
-  if (s.stockDividend) return `配發 ${s.stockDividend}% 股票股利（每 100 股多配 ${s.stockDividend} 股）`
-  const kind = s.factor < 1 ? '反分割' : '股票分割'
-  const change = s.factor < 1 ? `股價約變為 ${fmtPrice(1 / s.factor)} 倍` : `股價約變為 1/${fmtPrice(s.factor)}`
-  return `${s.ratio} ${kind}：每 ${s.oldShares} 股變成 ${s.newShares} 股，${change}`
-}
+import { money, pct, price as fmtPrice, signedMoney, tone, lots, shortDate, splitWording } from '../lib/format.js'
 
 export default function Trade() {
   const {

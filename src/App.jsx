@@ -5,6 +5,7 @@ import Dashboard from './pages/Dashboard.jsx'
 import Trade from './pages/Trade.jsx'
 import History from './pages/History.jsx'
 import Leaderboard from './pages/Leaderboard.jsx'
+import Splits from './pages/Splits.jsx'
 import Admin from './pages/Admin.jsx'
 import Account from './pages/Account.jsx'
 import CompleteJoin from './pages/CompleteJoin.jsx'
@@ -16,6 +17,7 @@ const TABS = [
   { key: 'trade', label: '交易下單' },
   { key: 'history', label: '交易紀錄' },
   { key: 'leaderboard', label: '排行榜' },
+  { key: 'splits', label: '拆股行事曆' },
   { key: 'admin', label: '管理', adminOnly: true },
   { key: 'account', label: '帳號' },
 ]
@@ -163,6 +165,7 @@ export default function App() {
         {active === 'trade' && <Trade />}
         {active === 'history' && <History />}
         {active === 'leaderboard' && <Leaderboard />}
+        {active === 'splits' && <Splits />}
         {active === 'admin' && isAdmin && <Admin />}
         {active === 'account' && <Account />}
       </main>

@@ -49,6 +49,19 @@ export function lots(shares) {
   return `${nf0.format(odd)} 股`
 }
 
+/** 拆股種類：反分割／股票分割／股票股利 */
+export function splitKind(s) {
+  if (s.stockDividend) return '股票股利'
+  return s.factor < 1 ? '反分割' : '股票分割'
+}
+
+/** 拆股的白話說明，例如「1:50 反分割：每 50 股變成 1 股，股價約變為 50 倍」 */
+export function splitWording(s) {
+  if (s.stockDividend) return `配發 ${s.stockDividend}% 股票股利（每 100 股多配 ${s.stockDividend} 股）`
+  const change = s.factor < 1 ? `股價約變為 ${price(1 / s.factor)} 倍` : `股價約變為 1/${price(s.factor)}`
+  return `${s.ratio} ${splitKind(s)}：每 ${s.oldShares} 股變成 ${s.newShares} 股，${change}`
+}
+
 export function shortDate(iso) {
   if (!iso) return '—'
   return String(iso).slice(5).replace('-', '/')
