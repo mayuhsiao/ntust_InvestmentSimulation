@@ -84,6 +84,13 @@ const NY_CLOCK = new Intl.DateTimeFormat('en-US', {
   hourCycle: 'h23',
 })
 
+const NY_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' })
+
+/** 紐約當地的日期 'YYYY-MM-DD'（美股拆股、除權日都以紐約日期為準） */
+export function newYorkToday(now = Date.now()) {
+  return NY_DATE.format(new Date(now))
+}
+
 /** 紐約當地的星期與分鐘數 */
 function newYorkClock(now) {
   const parts = Object.fromEntries(NY_CLOCK.formatToParts(new Date(now)).map((p) => [p.type, p.value]))

@@ -14,6 +14,7 @@ import {
   marketClosedInTaipei,
   marketSessionActiveInTaipei,
 } from './twstock.mjs'
+import { getUpcomingSplits } from './splits.mjs'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -49,6 +50,19 @@ export async function handleApi(pathname, params) {
         const data = await getStockList()
         // 全市場清單一天只變一次，讓 CDN 快取 30 分鐘
         return { status: 200, cache: 'public, max-age=600, s-maxage=1800', body: data }
+      }
+
+      case 'stock-splits': {
+        // 一週前到約一個月後的拆股：剛生效的也一起列出，提醒同學持股已經換算
+        const from = new Date(Date.parse(`${todayInTaipei()}T00:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10)
+        try {
+          const splits = await getUpcomingSplits(from)
+          return { status: 200, cache: 'public, max-age=1800, s-maxage=10800', body: { from, splits } }
+        } catch (err) {
+          // 只是提醒用，抓不到就回空清單，不讓前端出錯
+          console.warn('[拆股行事曆]', err.message)
+          return { status: 200, cache: 'public, max-age=300, s-maxage=300', body: { from, splits: [], error: err.message } }
+        }
       }
 
       case 'stock-search': {

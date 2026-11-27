@@ -3,11 +3,19 @@ import { useApp } from '../context/AppContext.jsx'
 import { Card, Empty, Field, MarketBadge, NativePrice } from '../components/ui.jsx'
 import StockSearch from '../components/StockSearch.jsx'
 import LineChart from '../components/LineChart.jsx'
-import { fetchQuote } from '../services/prices.js'
+import { fetchQuote, fetchUpcomingSplits } from '../services/prices.js'
 import { settleTrade } from '../lib/fees.js'
-import { applySplits, snapshot } from '../lib/portfolio.js'
-import { orderRejection } from '../lib/market.js'
-import { money, pct, price as fmtPrice, signedMoney, tone, lots } from '../lib/format.js'
+import { applySplits, snapshot, LEDGER_FIX_FROM } from '../lib/portfolio.js'
+import { orderRejection, newYorkToday } from '../lib/market.js'
+import { money, pct, price as fmtPrice, signedMoney, tone, lots, shortDate } from '../lib/format.js'
+
+/** 「每 50 股合併成 1 股」這類白話說明 */
+function splitWording(s) {
+  if (s.stockDividend) return `配發 ${s.stockDividend}% 股票股利（每 100 股多配 ${s.stockDividend} 股）`
+  const kind = s.factor < 1 ? '反分割' : '股票分割'
+  const change = s.factor < 1 ? `股價約變為 ${fmtPrice(1 / s.factor)} 倍` : `股價約變為 1/${fmtPrice(s.factor)}`
+  return `${s.ratio} ${kind}：每 ${s.oldShares} 股變成 ${s.newShares} 股，${change}`
+}
 
 export default function Trade() {
   const {
@@ -44,6 +52,17 @@ export default function Trade() {
   const [forStudent, setForStudent] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const [upcomingSplits, setUpcomingSplits] = useState([])
+
+  /* 即將（或剛剛）拆股的美股，提醒同學股數與股價會換單位 */
+  useEffect(() => {
+    let cancelled = false
+    fetchUpcomingSplits().then((list) => !cancelled && setUpcomingSplits(list))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const splitOf = (code) => upcomingSplits.find((s) => s.code === String(code || '').toUpperCase()) || null
 
   const effectiveDate = tradeDate || lastTradingDay
   const targetStudent = isAdmin && forStudent ? forStudent : authId
@@ -323,6 +342,21 @@ export default function Trade() {
 
               {quoteError && <div className="notice error" style={{ marginTop: 12 }}>{quoteError}</div>}
 
+              {splitOf(stock.code) && (() => {
+                const s = splitOf(stock.code)
+                const done = s.date <= newYorkToday()
+                return (
+                  <div className="notice warn" style={{ marginTop: 12 }}>
+                    ✂️ <b>{stock.code} {done ? '已於' : '將於'}美國時間 {s.date} 拆股</b>　{splitWording(s)}。
+                    {s.date >= LEDGER_FIX_FROM
+                      ? done
+                        ? '持股已自動換算成拆股後的股數，市值不變。'
+                        : '除權日起系統會自動換算持股，市值不變；換算後可能出現零碎股，賣出全部整股時會一併賣出。'
+                      : ''}
+                  </div>
+                )
+              })()}
+
               {quote?.intraday && (
                 <div className="notice warn" style={{ marginTop: 12 }}>
                   {quote.intraday.date} 這一盤尚未收盤，盤中參考價{' '}
@@ -385,6 +419,11 @@ export default function Trade() {
                     <tr key={h.code}>
                       <td>
                         <b className="tabular">{h.code}</b>　{h.name}　<MarketBadge market={h.market} />
+                        {splitOf(h.code) && (
+                          <span className="badge warn" title={splitWording(splitOf(h.code))}>
+                            {shortDate(splitOf(h.code).date)} 拆股
+                          </span>
+                        )}
                       </td>
                       <td className="num">
                         {h.currency === 'USD' ? `${h.shares.toLocaleString('zh-TW')} 股` : lots(h.shares)}

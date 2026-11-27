@@ -118,6 +118,25 @@ export async function searchRemote(keyword) {
   }
 }
 
+/* ---------------- 拆股行事曆 ---------------- */
+
+let splitsMemo = null
+
+/**
+ * 最近一週已生效與約一個月內即將生效的美股拆股（只用來提醒）。
+ * 一次開網頁只抓一次；取不到時回傳空陣列，下次再試。
+ * @returns {Promise<{code,name,ratio,date,factor,newShares?,oldShares?,stockDividend?}[]>}
+ */
+export function fetchUpcomingSplits() {
+  splitsMemo ||= getJson(`${API}/stock-splits`)
+    .then((body) => body.splits || [])
+    .catch(() => {
+      splitsMemo = null
+      return []
+    })
+  return splitsMemo
+}
+
 /* ---------------- 日收盤價 ---------------- */
 
 /**
