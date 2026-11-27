@@ -264,8 +264,15 @@ async function fetchYahoo(symbol, start, end) {
       }
       if (!Object.keys(closes).length) throw new Error('回傳區間內沒有收盤價')
 
+      // Yahoo 的收盤價會回溯換算拆股；把拆股事件一併帶出，前端才能把持股股數換成同一個單位
+      const splits = Object.values(result.events?.splits || {})
+        .map((s) => ({ date: epochToDay(Number(s.date), offset), factor: Number(s.numerator) / Number(s.denominator) }))
+        .filter((s) => Number.isFinite(s.factor) && s.factor > 0 && s.factor !== 1)
+        .sort((a, b) => (a.date < b.date ? -1 : 1))
+
       return {
         closes,
+        splits,
         name: meta.longName || meta.shortName || '',
         currency: meta.currency || 'TWD',
         exchangeTz: meta.exchangeTimezoneName || '',
@@ -550,6 +557,8 @@ export async function getDailyCloses({ code, start, end, realtime }) {
         currency: data.currency || 'TWD',
         source: data.source,
         closes,
+        /** 拆股事件 [{ date: 除權日, factor: 每 1 股變成幾股（1 拆 24 的反分割為 1/24） }] */
+        splits: data.splits || [],
         /** 由交易所官方數字確認過的日期 -> 'twse'（OpenAPI）| 'twse-mis'（即時行情） */
         closeSources,
         intraday,

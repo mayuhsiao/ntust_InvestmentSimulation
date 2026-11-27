@@ -850,7 +850,7 @@ function JoinCodePanel() {
 
 function SettlePanel() {
   const {
-    competitors, tradesByStudent, lookup, calendar, config, prices,
+    competitors, ledgerByStudent, lookup, calendar, config, prices,
     saveSettlements, settlements, refreshPrices, priceSyncing, lastSync, notify, lastTradingDay,
   } = useApp()
   const [busy, setBusy] = useState(false)
@@ -884,7 +884,7 @@ function SettlePanel() {
       const seriesByStudent = competitors.map((s) => ({
         student: s,
         series: navSeries(
-          tradesByStudent[s.studentId] || [],
+          ledgerByStudent[s.studentId] || [],
           lookup,
           calendar,
           Number(s.initialCapital) || Number(config.initialCapital) || 0,

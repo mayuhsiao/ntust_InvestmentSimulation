@@ -5,6 +5,7 @@ import StockSearch from '../components/StockSearch.jsx'
 import LineChart from '../components/LineChart.jsx'
 import { fetchQuote } from '../services/prices.js'
 import { settleTrade } from '../lib/fees.js'
+import { applySplits, snapshot } from '../lib/portfolio.js'
 import { orderRejection } from '../lib/market.js'
 import { money, pct, price as fmtPrice, signedMoney, tone, lots } from '../lib/format.js'
 
@@ -26,6 +27,9 @@ export default function Trade() {
     lookup,
     today,
     mergeQuote,
+    syncTrades,
+    prices,
+    myCapital,
   } = useApp()
 
   const [stock, setStock] = useState(null)
@@ -139,9 +143,14 @@ export default function Trade() {
   const execPriceTWD = execPrice != null && fxRate != null ? execPrice * fxRate : null
 
   const holding = snap.holdings.find((h) => h.code === stock?.code) || null
-  const shares = isUS
+  const typedShares = isUS
     ? Math.max(0, Math.floor(Number(usShares) || 0))
     : Math.max(0, (Number(lotInput) || 0) * 1000 + (Number(oddInput) || 0))
+  // 拆股換算後持股可能帶零碎股：賣出全部整股時連同零碎股一起賣掉
+  const shares =
+    side === 'SELL' && holding && holding.shares % 1 && typedShares === Math.floor(holding.shares)
+      ? holding.shares
+      : typedShares
 
   const estimate =
     execPrice != null && fxRate != null && shares > 0
@@ -163,7 +172,8 @@ export default function Trade() {
     if (!stock) return '請先在上方「選擇股票」搜尋並點選一檔股票（例如輸入 2330 後點台積電，或輸入 AAPL 買美股）'
     if (usBlocked) {
       return `現在是${usSession.label}（台灣時間 ${usSession.time}），美股暫停下單。` +
-        `美股於台灣時間 ${usSession.opensAt} 開盤，本競賽以收盤價成交，盤中不開放下單；` +
+        `美股盤前交易於台灣時間 ${usSession.opensAt} 開始（${usSession.regularAt} 開盤），` +
+        '盤前與盤中的走勢都看得出當天漲跌，本競賽以收盤價成交，這段期間不開放下單；' +
         `收盤後清晨的美股報價容易出錯，為確保以正確的收盤價成交，台灣時間 ${usSession.reopenAt} 之後才開放交易。`
     }
     if (loadingQuote) return '報價載入中，請稍候…'
@@ -212,10 +222,27 @@ export default function Trade() {
           notify(reason, 'error')
           return
         }
+
+        // 同一帳號開了好幾個分頁時，這個分頁記得的現金與持股可能早就被別的分頁用掉
+        const latest = await syncTrades().catch(() => {
+          throw new Error('無法向伺服器確認目前的現金與持股，這筆尚未成交，請稍後再試')
+        })
+        const mine = applySplits(latest.filter((t) => t.studentId === authId), prices)
+        const now = snapshot(mine, lookup, '9999-12-31', myCapital)
+        if (side === 'BUY' && estimate.net > now.cash) {
+          notify(`現金不足（可能已在其他分頁下單）：需要 ${money(estimate.net)} 元，目前只有 ${money(now.cash)} 元，這筆尚未成交`, 'error')
+          return
+        }
+        const held = now.holdings.find((h) => h.code === stock.code)?.shares || 0
+        if (side === 'SELL' && shares > held * (1 + 1e-9)) {
+          notify(`持股不足（可能已在其他分頁賣出）：目前持有 ${isUS ? `${held.toLocaleString('zh-TW')} 股` : lots(held)}，這筆尚未成交`, 'error')
+          return
+        }
       }
       await addTrade({
         studentId: targetStudent,
         date: effectiveDate > execDate ? effectiveDate : execDate,
+        priceDate: execDate, // 成交價是哪一天的收盤價，拆股換算時用
         side,
         code: stock.code,
         name: stock.name || quote?.name || '',
@@ -598,7 +625,7 @@ export default function Trade() {
           • 一律以 <b>{execDate || effectiveDate}</b> 的收盤價成交，不可指定價格
           <br />
           • <b>該股票所屬市場開盤期間不開放下單</b>
-          （台股平日 09:00–14:00、美股台灣時間 {usSession.opensAt} 至隔天 {usSession.reopenAt}，含收盤後報價確認時間）
+          （台股平日 09:00–14:00、美股台灣時間 {usSession.opensAt} 至隔天 {usSession.reopenAt}，含盤前交易與收盤後報價確認時間）
           <br />
           • 六日與休市日全天開放，以最近一個交易日的收盤價成交
           <br />

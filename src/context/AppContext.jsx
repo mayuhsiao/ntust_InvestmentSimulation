@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { backend } from '../services/backend.js'
 import { DEFAULT_CONFIG } from '../services/defaults.js'
 import { loadStockList, fetchCloses } from '../services/prices.js'
-import { makePriceLookup, buildCalendar, rankAll, rankGroups, snapshot, navSeries, FX_CODE } from '../lib/portfolio.js'
+import {
+  makePriceLookup, buildCalendar, rankAll, rankGroups, snapshot, navSeries, applySplits, FX_CODE,
+} from '../lib/portfolio.js'
 import { marketSession, usMarketSession, classTradesPause } from '../lib/market.js'
 import { hasNewVersion } from '../lib/version.js'
 import { isAdminId } from '../firebase.js'
@@ -233,6 +235,7 @@ export function AppProvider({ children }) {
             market: data.market || '',
             currency: data.currency || 'TWD',
             closes: data.closes,
+            splits: data.splits || [],
             from: start,
             to: end,
             // server 因為尚未收盤而保留了今日報價，或開盤前今天還沒有收盤價 → 收盤後需要再抓一次
@@ -358,16 +361,27 @@ export function AppProvider({ children }) {
 
   const myTrades = useMemo(() => (authId ? tradesByStudent[authId] || [] : []), [tradesByStudent, authId])
 
+  /** 計算持股與淨值用的帳：拆股換算過的交易（交易紀錄頁仍顯示原始數字） */
+  const ledgerByStudent = useMemo(() => {
+    const map = {}
+    for (const t of applySplits(trades, prices)) {
+      ;(map[t.studentId] ||= []).push(t)
+    }
+    return map
+  }, [trades, prices])
+
+  const myLedger = useMemo(() => (authId ? ledgerByStudent[authId] || [] : []), [ledgerByStudent, authId])
+
   const myCapital = Number(me?.initialCapital) || Number(config.initialCapital) || 0
 
   const mySnapshot = useMemo(
-    () => snapshot(myTrades, lookup, lastTradingDay, myCapital),
-    [myTrades, lookup, lastTradingDay, myCapital],
+    () => snapshot(myLedger, lookup, lastTradingDay, myCapital),
+    [myLedger, lookup, lastTradingDay, myCapital],
   )
 
   const myNav = useMemo(
-    () => navSeries(myTrades, lookup, calendar, myCapital),
-    [myTrades, lookup, calendar, myCapital],
+    () => navSeries(myLedger, lookup, calendar, myCapital),
+    [myLedger, lookup, calendar, myCapital],
   )
 
   const competitors = useMemo(
@@ -379,13 +393,13 @@ export function AppProvider({ children }) {
     if (!competitors.length || !calendar.length) return []
     return rankAll({
       students: competitors,
-      tradesByStudent,
+      tradesByStudent: ledgerByStudent,
       lookup,
       calendar,
       initialCapital: config.initialCapital,
       asOf: lastTradingDay,
     })
-  }, [competitors, tradesByStudent, lookup, calendar, config.initialCapital, lastTradingDay])
+  }, [competitors, ledgerByStudent, lookup, calendar, config.initialCapital, lastTradingDay])
 
   const groupRanking = useMemo(() => rankGroups(ranking), [ranking])
 
@@ -573,8 +587,21 @@ export function AppProvider({ children }) {
             market: old?.market || q.market || '',
             currency: old?.currency || q.currency || 'TWD',
             closes: { ...(old?.closes || {}), ...q.closes },
+            // 收盤價與拆股事件要來自同一次查詢，換算才會一致
+            splits: q.splits || old?.splits || [],
           },
         })
+      },
+      /**
+       * 重新同步全班交易並回傳最新清單。
+       * 同一個帳號開好幾個分頁時，每個分頁記得的現金與持股都是自己開啟時的樣子，
+       * 下單前要先確認沒有被別的分頁用掉
+       */
+      async syncTrades() {
+        const { students: studentList, trades: tradeList } = await backend.loadClassData(configRef.current)
+        setStudents(studentList)
+        setTrades(tradeList)
+        return tradeList
       },
       refreshPrices: (opts) => syncPrices({ force: true, ...opts }),
       reloadStockList: () => loadStockList({ force: true }).then(setStockList),
@@ -671,6 +698,7 @@ export function AppProvider({ children }) {
     updateReady,
     lastTradingDay,
     tradesByStudent,
+    ledgerByStudent,
     mySnapshot,
     myNav,
     myCapital,

@@ -17,6 +17,67 @@ export function sortTrades(trades) {
   })
 }
 
+/**
+ * 帳務修正的生效日：拆股自動換算、賣超過持股不入帳，都只套用在這天（含）之後。
+ * 之前的歷史問題（11/11 GOVX、11/12 ARAI 拆股等）交由老師的校正工具處理，
+ * 避免一上線就改動既有排名。
+ */
+export const LEDGER_FIX_FROM = '2026-11-28'
+
+/**
+ * 拆股換算倍數 F：股數 × F、成交價 ÷ F 就換成拆股後的單位（1 拆 24 的反分割 F = 1/24）。
+ *
+ * Yahoo 的收盤價會回溯換算拆股，但交易紀錄記的是當時的價格與股數，
+ * 不換算的話，反分割後持股市值會憑空放大好幾十倍。
+ * 成交價日期之後的拆股都要換算；不過報價來源可能在除權日前就先換算了，
+ * 所以有成交價日期時，挑「換算後最接近當天收盤價」的那一種，不會重複換算。
+ *
+ * @param {object} trade
+ * @param {object} entry 這檔股票的報價快取（closes、splits）
+ */
+export function splitFactor(trade, entry) {
+  const ref = trade.priceDate || trade.date
+  const later = (entry?.splits || []).filter((s) => s.date >= LEDGER_FIX_FROM && s.date > ref)
+  if (!later.length) return 1
+
+  const suffix = (j) => later.slice(j).reduce((f, s) => f * s.factor, 1)
+  const close = trade.priceDate ? entry.closes?.[trade.priceDate] : null
+  const price = Number(trade.price)
+  if (!(close > 0) || !(price > 0)) return suffix(0)
+
+  let best = 1
+  let bestErr = Infinity
+  for (let j = 0; j <= later.length; j++) {
+    const f = suffix(j)
+    const err = Math.abs(Math.log(price / f / close))
+    if (err < bestErr) {
+      best = f
+      bestErr = err
+    }
+  }
+  return best
+}
+
+/** 把交易換算成拆股後的單位（金額不變），供計算持股與淨值；畫面上的交易紀錄仍顯示原始數字 */
+export function applySplits(trades, priceMap) {
+  return trades.map((t) => {
+    const f = splitFactor(t, priceMap?.[String(t.code).toUpperCase()])
+    if (f === 1) return t
+    return { ...t, shares: (Number(t.shares) || 0) * f, price: (Number(t.price) || 0) / f, splitFactor: f }
+  })
+}
+
+/**
+ * 賣出實際入帳的金額。
+ * 賣超過持股（例如開好幾個分頁重複賣同一批股票）只承認實際持有的部分，不能憑空入帳。
+ */
+function sellProceeds(t, held) {
+  const shares = Number(t.shares) || 0
+  const net = Number(t.net) || 0
+  if (t.date < LEDGER_FIX_FROM || shares <= held * (1 + 1e-9)) return net
+  return held > 0 ? net * (held / shares) : 0
+}
+
 /** Firestore Timestamp／Date／毫秒數字 → 毫秒；沒有值回傳 0 */
 export function toMillis(v) {
   if (!v) return 0
@@ -61,8 +122,9 @@ export function replay(trades, initialCapital) {
       const avg = p.shares > 0 ? p.cost / p.shares : 0
       const avgNative = p.shares > 0 ? p.costNative / p.shares : 0
       const costOut = avg * sellable
-      cash += Number(t.net) || 0
-      realized += (Number(t.net) || 0) - costOut
+      const proceeds = sellProceeds(t, p.shares)
+      cash += proceeds
+      realized += proceeds - costOut
       p.shares = Math.max(0, p.shares - shares)
       p.cost = p.shares === 0 ? 0 : Math.max(0, p.cost - costOut)
       p.costNative = p.shares === 0 ? 0 : Math.max(0, p.costNative - avgNative * sellable)
@@ -233,7 +295,7 @@ export function navSeries(trades, lookup, calendar, initialCapital) {
       if (t.side === 'SELL') {
         const avg = p.shares > 0 ? p.cost / p.shares : 0
         const sellable = Math.min(shares, p.shares)
-        cash += Number(t.net) || 0
+        cash += sellProceeds(t, p.shares)
         p.shares = Math.max(0, p.shares - shares)
         p.cost = p.shares === 0 ? 0 : Math.max(0, p.cost - avg * sellable)
       } else {

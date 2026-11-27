@@ -64,10 +64,14 @@ export function marketSession({ enabled = true, todayClosed = false, now = Date.
  * 下單頁也不會一直重抓報價，開盤前先選好股票、開盤後再按下單，
  * 就會用昨天的收盤價成交。所以改以時鐘強制判斷。
  *
+ * 從盤前交易開始就鎖：紐約 04:00 起盤前已經在交易（台灣時間冬令 17:00、夏令 16:00），
+ * 看得到當天的漲跌方向，這時還用前一天的收盤價成交就等於看答案下單。
+ *
  * 收盤後一路鎖到台灣時間隔天 10:00：美股報價在台灣時間清晨 6～9 點之間
  * 常回傳不完整或錯誤的資料（收盤價仍在修正、盤別資訊切換），等穩定後再開放。
  */
 
+export const US_PREMARKET_MIN = 4 * 60 // 紐約 04:00 盤前交易開始，起鎖
 export const US_OPEN_MIN = 9 * 60 + 30 // 紐約 09:30 開盤
 export const US_CLOSE_MIN = 16 * 60 // 紐約 16:00 收盤
 export const US_REOPEN_TAIPEI_MIN = 10 * 60 // 台灣時間隔天 10:00 起可用該盤收盤價
@@ -103,21 +107,25 @@ export function usMarketSession({ enabled = true, now = Date.now() } = {}) {
   const reopenNy = (US_REOPEN_TAIPEI_MIN - offset + 1440) % 1440
 
   const weekend = ny.weekday === 'Sat' || ny.weekday === 'Sun'
-  const inSession = !weekend && ny.minutes >= US_OPEN_MIN && ny.minutes < reopenNy
+  const inSession = !weekend && ny.minutes >= US_PREMARKET_MIN && ny.minutes < reopenNy
 
   const base = {
     weekend,
     inSession,
     time: hhmm(taipeiMin),
-    opensAt: inTaipei(US_OPEN_MIN),
+    /** 開始鎖單（盤前交易開始）的台灣時間 */
+    opensAt: inTaipei(US_PREMARKET_MIN),
+    /** 常規盤開盤的台灣時間 */
+    regularAt: inTaipei(US_OPEN_MIN),
     reopenAt: hhmm(US_REOPEN_TAIPEI_MIN),
   }
 
   if (!enabled) return { ...base, blocked: false, label: '不限時段' }
   if (inSession) {
-    return { ...base, blocked: true, label: ny.minutes < US_CLOSE_MIN ? '美股盤中' : '美股收盤資料確認中' }
+    const label = ny.minutes < US_OPEN_MIN ? '美股盤前' : ny.minutes < US_CLOSE_MIN ? '美股盤中' : '美股收盤資料確認中'
+    return { ...base, blocked: true, label }
   }
-  return { ...base, blocked: false, label: weekend ? '美股休市' : ny.minutes < US_OPEN_MIN ? '美股開盤前' : '美股已收盤' }
+  return { ...base, blocked: false, label: weekend ? '美股休市' : ny.minutes < US_PREMARKET_MIN ? '美股開盤前' : '美股已收盤' }
 }
 
 /**
