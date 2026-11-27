@@ -6,12 +6,14 @@ import { fetchCloses } from '../services/prices.js'
 import { settle } from '../lib/fees.js'
 import { navSeries, makePriceLookup } from '../lib/portfolio.js'
 import { money, pct, price as fmtPrice, tone, lots, dateTime } from '../lib/format.js'
+import SplitCorrection from './SplitCorrection.jsx'
 
 const SECTIONS = [
   { key: 'roster', label: '學生名單' },
   { key: 'import', label: '匯入名單／持股' },
   { key: 'config', label: '競賽設定' },
   { key: 'settle', label: '每日結算與報價' },
+  { key: 'split', label: '拆股校正' },
 ]
 
 export default function Admin() {
@@ -36,6 +38,7 @@ export default function Admin() {
       {section === 'import' && <ImportPanel />}
       {section === 'config' && <ConfigPanel />}
       {section === 'settle' && <SettlePanel />}
+      {section === 'split' && <SplitCorrection />}
     </div>
   )
 }

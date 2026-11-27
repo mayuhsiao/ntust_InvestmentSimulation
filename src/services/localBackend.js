@@ -8,6 +8,7 @@
 
 import { DEFAULT_CONFIG, makeStudent } from './defaults.js'
 import { normalizeId, isAdminId } from '../firebase.js'
+import { applyCorrections } from '../lib/correction.js'
 
 const NS = 'ntust-invest:'
 const K = {
@@ -19,6 +20,7 @@ const K = {
   secrets: `${NS}secrets`,
   session: `${NS}session`,
   joinCode: `${NS}joincode`,
+  corrections: `${NS}corrections`,
 }
 
 function read(key, fallback) {
@@ -192,7 +194,25 @@ export function createLocalBackend() {
     /* ---------------- 全班資料 ---------------- */
     // 資料本來就在瀏覽器裡，不需要增量同步
     async loadClassData() {
-      return { students: await this.loadStudents(), trades: await this.loadTrades() }
+      const corrections = read(K.corrections, null)
+      return {
+        students: await this.loadStudents(),
+        trades: applyCorrections(await this.loadTrades(), corrections),
+        corrections,
+      }
+    },
+
+    /* ---------------- 拆股校正表 ---------------- */
+    async loadCorrections() {
+      return read(K.corrections, null)
+    },
+
+    async saveCorrections(payload) {
+      write(K.corrections, payload)
+    },
+
+    async clearCorrections() {
+      localStorage.removeItem(K.corrections)
     },
 
     async forgetLocalCache() {},

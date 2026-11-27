@@ -202,6 +202,14 @@ export default function History() {
                     <td>
                       <b className="tabular">{t.code}</b>　{t.name}
                       {t.currency === 'USD' && <span className="badge brand">美股</span>}
+                      {t.correction && (
+                        <span
+                          className="badge warn"
+                          title={`原始紀錄：${Number(t.orig.shares).toLocaleString('zh-TW')} 股 @ ${t.orig.price}，淨額 ${money(t.orig.net)}`}
+                        >
+                          {t.correction.voided ? '拆股漏洞作廢' : '拆股校正'}
+                        </span>
+                      )}
                     </td>
                     <td className="num">
                       <NativePrice value={t.price} currency={t.currency} />

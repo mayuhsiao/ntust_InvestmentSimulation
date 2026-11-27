@@ -11,6 +11,7 @@
  *   prices/_pack0…                日收盤價快取，全部股票打包成一份文件（見 loadPrices）
  *   prices/{代號}                 舊版的一檔一份快取，只在打包文件不存在時才讀
  *   settlements/{YYYY-MM-DD}      每日結算淨值
+ *   config/correction0…           老師的拆股校正表，打包成一份文件（見 loadCorrections）
  *
  * Spark 免費方案每天只有 5 萬次讀取，所以讀取一律盡量省：
  * 全班名單與交易紀錄存在瀏覽器（IndexedDB），每次只補抓變動的部分；
@@ -22,6 +23,7 @@ import { DEFAULT_CONFIG, COLLECTIONS, CONFIG_DOC, makeStudent } from './defaults
 import { readCache, writeCache, removeCache } from './localCache.js'
 import { plain, latest, mergeSince, asciiJson, chunkText } from '../lib/sync.js'
 import { sortTrades } from '../lib/portfolio.js'
+import { applyCorrections } from '../lib/correction.js'
 
 const AUTH_ERRORS = {
   'auth/invalid-credential': '學號或密碼錯誤',
@@ -100,6 +102,14 @@ function bumpEpochs(batch, fs, db, ...collections) {
 const PACK_IDS = ['_pack0', '_pack1', '_pack2', '_pack3']
 /** 每段的字元數；asciiJson 保證一個字元一個位元組，單一文件上限 1 MiB */
 const PACK_PART_SIZE = 900_000
+
+/**
+ * 拆股校正表：每筆被校正的交易改成什麼數字，打包成一份文件。
+ * 不直接改交易文件，是因為改過的交易要讓全班重新下載，
+ * 幾十個人 × 上千筆會一次用掉好幾天的免費讀取額度；打包後每人只多讀 1 份。
+ * 原始交易也因此保持不變，撤銷時刪掉校正表即可。
+ */
+const CORRECTION_IDS = ['correction0', 'correction1', 'correction2', 'correction3']
 
 export function createFirebaseBackend() {
   /** 上次讀到的報價快取來源：'pack' 打包文件／'legacy' 舊版一檔一份 */
@@ -412,9 +422,68 @@ export function createFirebaseBackend() {
         return sortTrades(mergeSince(cached.trades, docs.map(toTrade), { field: 'createdAt', since, key: 'id' }))
       }
 
-      const [students, trades] = await Promise.all([syncStudents(), syncTrades()])
-      await writeCache(key, { format: CACHE_FORMAT, rosterEpoch, tradesEpoch, students, trades, savedAt: Date.now() })
-      return { students, trades }
+      // 校正表只在老師套用或撤銷後（correctionsEpoch 改變）才重讀
+      const correctionsEpoch = Number(config.correctionsEpoch) || 0
+      const syncCorrections = async () => {
+        if (!correctionsEpoch) return null
+        if (usable && cached.correctionsEpoch === correctionsEpoch) return cached.corrections ?? null
+        return this.loadCorrections()
+      }
+
+      const [students, trades, corrections] = await Promise.all([syncStudents(), syncTrades(), syncCorrections()])
+      await writeCache(key, {
+        format: CACHE_FORMAT,
+        rosterEpoch,
+        tradesEpoch,
+        correctionsEpoch,
+        students,
+        trades,
+        corrections,
+        savedAt: Date.now(),
+      })
+      // 快取存的是原始交易，校正表每次載入時才套上去
+      return { students, trades: applyCorrections(trades, corrections), corrections }
+    },
+
+    /* ---------------- 拆股校正表 ---------------- */
+    async loadCorrections() {
+      const { db, fs } = await getFirebase()
+      const col = fs.collection(db, COLLECTIONS.config)
+      const snap = await fs.getDocsFromServer(fs.query(col, fs.where(fs.documentId(), 'in', CORRECTION_IDS)))
+      const parts = new Map(snap.docs.map((d) => [d.id, d.data()]))
+      const head = parts.get(CORRECTION_IDS[0])
+      if (!head) return null
+      // 同一次寫入的各段 seq 相同，對不上代表不完整，寧可報錯也不要套用一半
+      const pieces = CORRECTION_IDS.slice(0, head.parts).map((id) => parts.get(id))
+      if (!pieces.every((p) => p?.seq === head.seq)) throw new Error('拆股校正表不完整，請老師重新套用')
+      return JSON.parse(pieces.map((p) => p.data).join(''))
+    },
+
+    /** 寫入校正表並讓全班重讀；分段與版本號在同一個 batch，不會讀到一半新一半舊 */
+    async saveCorrections(payload) {
+      const { db, fs } = await getFirebase()
+      const pieces = chunkText(asciiJson(payload), PACK_PART_SIZE)
+      if (pieces.length > CORRECTION_IDS.length) throw new Error('校正表超過容量上限')
+      const seq = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+      const batch = fs.writeBatch(db)
+      CORRECTION_IDS.forEach((id, i) => {
+        const ref = fs.doc(db, COLLECTIONS.config, id)
+        if (i < pieces.length) {
+          batch.set(ref, { seq, part: i, parts: pieces.length, data: pieces[i], updatedAt: fs.serverTimestamp() })
+        } else {
+          batch.delete(ref)
+        }
+      })
+      batch.set(fs.doc(db, COLLECTIONS.config, CONFIG_DOC), { correctionsEpoch: fs.increment(1) }, { merge: true })
+      await batch.commit()
+    },
+
+    async clearCorrections() {
+      const { db, fs } = await getFirebase()
+      const batch = fs.writeBatch(db)
+      for (const id of CORRECTION_IDS) batch.delete(fs.doc(db, COLLECTIONS.config, id))
+      batch.set(fs.doc(db, COLLECTIONS.config, CONFIG_DOC), { correctionsEpoch: fs.increment(1) }, { merge: true })
+      await batch.commit()
     },
 
     /** 登出時清掉瀏覽器裡的全班資料（共用電腦） */

@@ -68,6 +68,8 @@ export function AppProvider({ children }) {
   const [prices, setPrices] = useState({})
   const [stockList, setStockList] = useState([])
   const [settlements, setSettlements] = useState([])
+  /** 目前套用中的拆股校正表（沒有則為 null） */
+  const [corrections, setCorrections] = useState(null)
   const [priceSyncing, setPriceSyncing] = useState(false)
   const [lastSync, setLastSync] = useState(null)
   /** 已登入、但名單裡還沒有這個學號（例如註冊時認證碼打錯） */
@@ -110,13 +112,14 @@ export function AppProvider({ children }) {
     try {
       // 先讀設定：裡面的版本號決定瀏覽器裡暫存的全班資料還能不能用
       const cfg = { ...DEFAULT_CONFIG, ...(await backend.loadConfig()) }
-      const [{ students: studentList, trades: tradeList }, priceCache] = await Promise.all([
+      const [{ students: studentList, trades: tradeList, corrections: corr }, priceCache] = await Promise.all([
         backend.loadClassData(cfg),
         backend.loadPrices(),
       ])
       setConfigState(cfg)
       setStudents(studentList)
       setTrades(tradeList)
+      setCorrections(corr || null)
       storePrices(priceCache)
       pricesLoadedRef.current = true
       return { cfg, studentList, tradeList, priceCache }
@@ -474,6 +477,7 @@ export function AppProvider({ children }) {
         setTrades([])
         setStudents([])
         setSettlements([])
+        setCorrections(null)
         settlementsLoadedRef.current = false
         pricesLoadedRef.current = false
         setAuthId(null)
@@ -598,10 +602,27 @@ export function AppProvider({ children }) {
        * 下單前要先確認沒有被別的分頁用掉
        */
       async syncTrades() {
-        const { students: studentList, trades: tradeList } = await backend.loadClassData(configRef.current)
+        // 設定也要重讀：老師剛套用拆股校正時，舊分頁要拿到新的校正表才不會用到校正前的現金
+        const cfg = { ...DEFAULT_CONFIG, ...(await backend.loadConfig()) }
+        const { students: studentList, trades: tradeList, corrections: corr } = await backend.loadClassData(cfg)
+        setConfigState(cfg)
         setStudents(studentList)
         setTrades(tradeList)
+        setCorrections(corr || null)
         return tradeList
+      },
+      /** 老師套用拆股校正表：寫入後重新載入，畫面上的淨值與排名就是校正後的結果 */
+      async saveCorrections(payload) {
+        await backend.saveCorrections(payload)
+        const res = await loadAll()
+        await syncPrices({ cfg: res.cfg, tradeList: res.tradeList, priceCache: res.priceCache })
+        notify(`已套用拆股校正（${Object.keys(payload.overrides).length} 筆交易）`, 'success')
+      },
+      async clearCorrections() {
+        await backend.clearCorrections()
+        const res = await loadAll()
+        await syncPrices({ cfg: res.cfg, tradeList: res.tradeList, priceCache: res.priceCache })
+        notify('已撤銷拆股校正，恢復原始交易紀錄', 'success')
       },
       refreshPrices: (opts) => syncPrices({ force: true, ...opts }),
       reloadStockList: () => loadStockList({ force: true }).then(setStockList),
@@ -681,6 +702,7 @@ export function AppProvider({ children }) {
     prices,
     stockList,
     settlements,
+    corrections,
     priceSyncing,
     lastSync,
     needsJoin,
